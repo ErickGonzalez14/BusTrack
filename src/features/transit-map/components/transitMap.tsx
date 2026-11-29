@@ -11,7 +11,8 @@ import {
   normalizeCoordinate,
 } from "@/src/features/transit-map/domain/mapRouting";
 import { BusinessListing } from "@/src/features/business/data/businessDirectory";
-import { RefObject, useMemo } from "react";
+import { RefObject, useMemo, useState } from "react";
+import { Image, type ImageSourcePropType } from "react-native";
 import MapView, {
   Marker,
   PoiClickEvent,
@@ -41,6 +42,40 @@ type TransitMapProps = {
   onProBusinessPress?: (business: BusinessListing) => void;
   onMapReady?: () => void;
 };
+
+function TransitImageMarker({
+  coordinate,
+  title,
+  description,
+  source,
+  zIndex,
+}: {
+  coordinate: Coordinate;
+  title: string;
+  description: string;
+  source: ImageSourcePropType;
+  zIndex: number;
+}) {
+  const [imageLoaded, setImageLoaded] = useState(false);
+
+  return (
+    <Marker
+      coordinate={coordinate}
+      title={title}
+      description={description}
+      zIndex={zIndex}
+      tracksViewChanges={!imageLoaded}
+    >
+      <Image
+        source={source}
+        style={styles.markerIcon}
+        resizeMode="contain"
+        fadeDuration={0}
+        onLoadEnd={() => setImageLoaded(true)}
+      />
+    </Marker>
+  );
+}
 
 export default function TransitMap({
   mapRef,
@@ -156,28 +191,27 @@ export default function TransitMap({
       )}
 
       {trackedBuses.map((bus) => (
-        <Marker
+        <TransitImageMarker
           key={`live-${bus.busId}`}
           coordinate={bus.coordinate}
           title={bus.licensePlate}
           description={bus.busId === displayedRoute?.bus?.id
             ? `${bus.simulated ? "Simulación" : "Bus en vivo"} · ${displayedRoute.route.name}`
             : bus.simulated ? "Simulación" : "Bus en vivo"}
+          source={require("@/assets/images/busTrackPin.png")}
           zIndex={11}
-          tracksViewChanges={false}
-          image={require("@/assets/images/busTrackPin.png")}
         />
       ))}
 
       {simulatedPassenger && (
-        <Marker
+        <TransitImageMarker
+          key={simulatedPassenger.isWalking ? "passenger-walking" : "passenger-waiting"}
           coordinate={simulatedPassenger.coordinate}
           title="Pasajero simulado"
           description={simulatedPassenger.isWalking ? "Caminando hacia la parada" : "En la parada"}
-          image={simulatedPassenger.isWalking
+          source={simulatedPassenger.isWalking
             ? require("@/assets/images/walkingUser.png")
             : require("@/assets/images/user.png")}
-          tracksViewChanges={false}
           zIndex={10}
         />
       )}
@@ -190,30 +224,9 @@ const styles = StyleSheet.create((theme) => ({
     width: "100%",
     height: "100%",
   },
-  busMarker: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: theme.surface.primary,
-    borderWidth: 3,
-    borderColor: theme.surface.background,
-  },
-  userMarker: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#10B981",
-    borderWidth: 3,
-    borderColor: "#FFFFFF",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 5,
+  markerIcon: {
+    width: 24,
+    height: 30,
   },
   locationButton: {
     borderRadius: theme.size_rounded.full,

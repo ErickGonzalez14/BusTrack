@@ -79,12 +79,13 @@ puede tardar cerca de un minuto. El cliente espera hasta 90 segundos.
 2. En Render, configura `GOOGLE_ROUTES_TRAFFIC_API_KEY` con una clave restringida
    a Routes API, con facturación habilitada en Google Cloud. Vuelve a desplegar
    el servidor para habilitar `POST /premium/traffic-forecast`.
-3. En la app actualizada, abre Premium y elige un día en **Predicción de
-   tráfico vial**.
+3. En la app actualizada, abre Premium y elige un distrito y un día en
+   **Predicción de tráfico en Chiriquí**.
 
 La app ofrece fechas entre 7 y 13 días en el futuro. El servidor solicita a
-Google Routes estimaciones para cuatro horarios de tres corredores, con
-`TRAFFIC_AWARE_OPTIMAL` y `BEST_GUESS`. El gráfico muestra los minutos por
-corredor. Son pronósticos de duración en carro. Cada consulta usa hasta
-12 solicitudes a Google, con un límite de 3 consultas por usuario y 72
-solicitudes totales por día. Firestore almacena los contadores de uso.
+Google Routes estimaciones para cuatro horarios de un trayecto de referencia
+dentro del distrito elegido, con `TRAFFIC_AWARE_OPTIMAL` y `BEST_GUESS`. El
+gráfico muestra la duración estimada en carro por hora. Cada consulta usa
+cuatro solicitudes a Google. El límite es de nueve consultas por usuario y
+72 solicitudes a Google para toda la app por día. Los contadores de Firestore
+se reinician a medianoche, hora de Panamá.

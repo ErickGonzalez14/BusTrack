@@ -1,5 +1,15 @@
 {
   "build": {
-    "production": {}
+    "production": {},
+    "preview": {
+      "distribution": "internal",
+      "environment": "production",
+      "env": {
+        "NPM_CONFIG_LEGACY_PEER_DEPS": "true"
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    }
   }
 }

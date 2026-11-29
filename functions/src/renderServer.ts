@@ -161,7 +161,7 @@ const server = createServer(async (request, response) => {
     }
     const body = await readJson(request);
     if (path === "/premium/traffic-forecast") {
-      const forecast = await trafficForecast(db, uid, body.date);
+      const forecast = await trafficForecast(db, uid, body.date, body.districtId);
       send(response, forecast.status, forecast.body);
     } else if (path === "/community/routes") {
       const id = await createCommunityRoute(db, uid, body);

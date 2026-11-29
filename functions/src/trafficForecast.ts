@@ -1,17 +1,15 @@
 /* eslint-disable max-len, require-jsdoc */
 import type {Firestore} from "firebase-admin/firestore";
+import {CHIRIQUI_TRAFFIC_DISTRICTS} from "../shared/chiriquiTrafficDistricts";
+import type {TrafficDistrict, TrafficForecastHour} from "../shared/chiriquiTrafficDistricts";
 
 const DAY_MS = 86_400_000;
 const PANAMA_OFFSET_MS = 5 * 60 * 60 * 1000;
 const HOURS = [7, 12, 17, 20];
-const CORRIDORS = [
-  {label: "David → Boquete", origin: "David, Chiriquí, Panamá", destination: "Bajo Boquete, Chiriquí, Panamá"},
-  {label: "Santiago → Atalaya", origin: "Santiago, Veraguas, Panamá", destination: "Atalaya, Veraguas, Panamá"},
-  {label: "Ciudad de Panamá → Tocumen", origin: "Vía España, Bella Vista, Panamá", destination: "Tocumen, Panamá"},
-] as const;
-const REQUESTS_PER_FORECAST = HOURS.length * CORRIDORS.length;
+const REQUESTS_PER_FORECAST = HOURS.length;
 const GLOBAL_DAILY_REQUESTS = 72;
-const USER_DAILY_FORECASTS = 3;
+// Each user could previously trigger up to 36 Google requests across three forecasts.
+const USER_DAILY_FORECASTS = 9;
 
 function minutes(duration: unknown) {
   if (typeof duration !== "string" || !/^\d+(\.\d+)?s$/.test(duration)) return null;
@@ -20,10 +18,12 @@ function minutes(duration: unknown) {
 }
 
 async function estimate(
-  key: string, date: string, hour: number, corridor: typeof CORRIDORS[number],
-) {
+  key: string, date: string, hour: number, district: TrafficDistrict,
+): Promise<TrafficForecastHour> {
   const unavailable = {hour, minutes: null};
   const departure = new Date(`${date}T${String(hour).padStart(2, "0")}:00:00-05:00`);
+  const address = (place: string) =>
+    [place, ...(place === district.name ? [] : [district.name]), "Chiriquí", "Panamá"].join(", ");
   try {
     const response = await fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
       method: "POST",
@@ -34,8 +34,8 @@ async function estimate(
         "X-Goog-FieldMask": "routes.duration,fallbackInfo.routingMode",
       },
       body: JSON.stringify({
-        origin: {address: corridor.origin},
-        destination: {address: corridor.destination},
+        origin: {address: address(district.origin)},
+        destination: {address: address(district.destination)},
         travelMode: "DRIVE",
         routingPreference: "TRAFFIC_AWARE_OPTIMAL",
         trafficModel: "BEST_GUESS",
@@ -59,7 +59,7 @@ async function estimate(
   }
 }
 
-export async function trafficForecast(db: Firestore, uid: string, date: unknown) {
+export async function trafficForecast(db: Firestore, uid: string, date: unknown, districtId?: unknown) {
   const panamaNow = Date.now() - PANAMA_OFFSET_MS;
   const isoDate = (daysAhead: number) =>
     new Date(panamaNow + daysAhead * DAY_MS).toISOString().slice(0, 10);
@@ -68,32 +68,41 @@ export async function trafficForecast(db: Firestore, uid: string, date: unknown)
     return {status: 400, body: {error: "Elige un día futuro del calendario."}};
   }
 
+  // App versions that predate the selector still request the forecast by date alone.
+  const district = CHIRIQUI_TRAFFIC_DISTRICTS.find(({id}) => id === (districtId === undefined ? "david" : districtId));
+  if (!district) {
+    return {status: 400, body: {error: "Elige un distrito de Chiriquí."}};
+  }
+
   const key = process.env.GOOGLE_ROUTES_TRAFFIC_API_KEY?.trim();
   if (!key) return {status: 503, body: {error: "El pronóstico de tráfico aún no está habilitado."}};
 
   const daily = db.collection("trafficUsage").doc(isoDate(0));
   const personal = daily.collection("users").doc(uid);
-  const allowed = await db.runTransaction(async (transaction) => {
+  const limitError = await db.runTransaction(async (transaction) => {
     const [globalUsage, userUsage] = await transaction.getAll(daily, personal);
     const requests = (globalUsage.get("requests") as number | undefined) ?? 0;
     const queries = (userUsage.get("queries") as number | undefined) ?? 0;
-    if (requests + REQUESTS_PER_FORECAST > GLOBAL_DAILY_REQUESTS || queries >= USER_DAILY_FORECASTS) {
-      return false;
+    if (queries >= USER_DAILY_FORECASTS) {
+      return `Ya usaste tus ${USER_DAILY_FORECASTS} consultas de tráfico de hoy. Podrás consultar de nuevo a medianoche, hora de Panamá.`;
+    }
+    if (requests + REQUESTS_PER_FORECAST > GLOBAL_DAILY_REQUESTS) {
+      return "Se agotaron las consultas de tráfico disponibles para la app hoy. Vuelve a intentarlo a partir de medianoche, hora de Panamá.";
     }
     transaction.set(daily, {requests: requests + REQUESTS_PER_FORECAST});
     transaction.set(personal, {queries: queries + 1});
-    return true;
+    return null;
   });
-  if (!allowed) {
-    return {status: 429, body: {error: "Se alcanzó el límite diario de consultas de tráfico."}};
+  if (limitError) {
+    return {status: 429, body: {error: limitError}};
   }
 
-  const corridors = await Promise.all(CORRIDORS.map(async (corridor) => ({
-    label: corridor.label,
-    hours: await Promise.all(HOURS.map((hour) => estimate(key, date, hour, corridor))),
-  })));
-  if (corridors.every(({hours}) => hours.every((hour) => hour.minutes === null))) {
-    return {status: 502, body: {error: "Google Maps no devolvió un pronóstico para este día."}};
+  const hours = await Promise.all(HOURS.map((hour) => estimate(key, date, hour, district)));
+  if (hours.every(({minutes}) => minutes === null)) {
+    return {status: 502, body: {error: "Google Maps no devolvió un pronóstico para este distrito y día."}};
   }
-  return {status: 200, body: {date, corridors}};
+  if (districtId === undefined) {
+    return {status: 200, body: {date, corridors: [{label: district.name, hours}]}};
+  }
+  return {status: 200, body: {date, districtId: district.id, hours}};
 }
